@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Project checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test normalization, span detection and masking
+        run: |
+          python3 -m compileall -q backend
+          PYTHONPATH=backend/api python3 - <<'PY'
+          from masker import mask_text
+          from normalizer import normalize
+          from span_detector import detect_spans
+
+          assert normalize("  안.녕   친구  ") == "안녕 친구"
+          for text, expected in [("오늘도 좋은 하루", "오늘도 좋은 하루"), ("앞 ㅅㅂ 뒤", "앞 ** 뒤"), ("앞 시1발 뒤", "앞 *** 뒤")]:
+              spans = detect_spans(text, normalize(text))
+              assert mask_text(text, spans) == expected, text
+          PY
+      - name: Check Chrome extension manifest and scripts
+        working-directory: extension/chrome
+        run: |
+          python3 -m json.tool manifest.json >/dev/null
+          for file in *.js; do node --check "$file"; done
+      - name: Run Android unit tests
+        working-directory: android
+        run: bash gradlew --no-daemon :app:testDebugUnitTest
